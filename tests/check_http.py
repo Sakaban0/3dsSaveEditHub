@@ -65,7 +65,30 @@ code+=src[src.index('static bool netReadLine'):src.index('static bool netRequest
 code+='static bool response(Network *n,u8 *out,u32 capacity){ size_t hn=4;\n'
 code+=src[src.index('    n->stage="Header"'):src.index('static FILE *openNetLog')]
 code+=r'''
+static struct {bool networkDown;} up;
+static int attempts,closed,mode;
+#define closesocket(fd) (closed++)
+static bool netRequest(Network *n,u8 *buf,u32 cap){
+    attempts++;
+    if(n->received||n->err)return false;
+    n->fd=1;n->stage="TLS";
+    if(mode==0&&attempts==2){n->received=1;return true;}
+    n->received=4;
+    n->err=mode==2?ECONNRESET:ENETDOWN;
+    n->canceled=mode==3;
+    return false;
+}
+'''
+code+=src[src.index('static bool requestWithRetry'):src.index('static bool fetchUpdate')]
+code+=r'''
 int run(void){
+    for(mode=0;mode<=3;mode++){
+        Network retry={0};
+        up.networkDown=false;attempts=closed=0;
+        if(requestWithRetry(&retry,NULL,0)!=(mode==0))return 30+mode;
+        if(attempts!=(mode==0?2:mode==1?3:1)||closed!=attempts)return 40+mode;
+    }
+    tick=0;
     Network state={0};
     if(!finishConnect(&state)||checks!=3)return 7;
     scenario=1;checks=0;

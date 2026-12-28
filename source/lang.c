@@ -24,7 +24,7 @@ static Label strings[]={
     {"connecting",NULL,""},
     {"receiving",NULL,""},
     {"no_url",NULL,""},
-    {"network",NULL,""},
+    {"network",NULL,""},{"wifi_check",NULL,""},{"reconnect",NULL,""},
     {"clock_check",NULL,""},{"cert_date",NULL,""},
     {"bad_info",NULL,""},
     {"latest",NULL,""},

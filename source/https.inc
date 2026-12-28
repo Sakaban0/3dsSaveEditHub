@@ -1,5 +1,5 @@
 #include <bearssl.h>
-#define NET_DIAG "NET05"
+#define NET_DIAG "NET06"
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -266,8 +266,31 @@ static FILE *openNetLog(void){
     snprintf(path,sizeof path,CAMERA_LOG_DIR "/%s_" NET_DIAG ".log",stamp);
     return fopen(path,"a");
 }
+// Retry only transport loss. Close each socket before waiting and restart
+// the GET at byte zero, retaining the current redirect target.
+static bool requestWithRetry(Network *n,u8 *buf,u32 cap){
+    for(int attempt=1;;attempt++){
+        n->fd=-1;n->err=0;n->received=0;
+        bool ok=netRequest(n,buf,cap);
+        if(n->fd>=0)closesocket(n->fd);
+        if(ok||n->canceled)return ok;
+        if(n->err==ENETDOWN&&strcmp(n->stage,"HTTP"))up.networkDown=true;
+        else if(strcmp(n->stage,"DNS"))up.networkDown=false;
+        if(!up.networkDown)return false;
+        netLog(n,"network down attempt=%d host=%s stage=%s errno=%d bytes=%lu",
+               attempt,n->host,n->stage,n->err,(unsigned long)n->received);
+        if(attempt>=3||n->err!=ENETDOWN)return false;
+        progressFrame(tr("check"),tr("reconnect"),attempt,3,false);
+        for(int i=0;i<40*attempt;i++){
+            hidScanInput();
+            if(hidKeysDown()&KEY_B){n->canceled=true;up.networkDown=false;return false;}
+            musicUpdate();
+            svcSleepThread(50000000LL);
+        }
+    }
+}
 static bool fetchUpdate(const char *url,u8 *buf,u32 cap,u32 *length){
-    up.status[0]=0;up.clockError=up.certDate=false;
+    up.status[0]=0;up.clockError=up.certDate=up.networkDown=false;
     progressFrame(tr("check"),tr("connecting"),0,1,false);
     Network *n=calloc(1,sizeof *n);
     if(!n){strcpy(up.status,"RAM");return false;}
@@ -286,10 +309,8 @@ static bool fetchUpdate(const char *url,u8 *buf,u32 cap,u32 *length){
     if(n->err)goto finish;
     ssl=true;
     for(int hop=0;hop<6;hop++){
-        n->fd=-1;
-        bool success=netRequest(n,buf,cap);
-        if(n->fd>=0)closesocket(n->fd);
-        if(!success)break;
+        if(!requestWithRetry(n,buf,cap))break;
+        up.networkDown=false;
         if(n->received){*length=n->received;done=true;break;}
     }
 finish:
@@ -307,7 +328,9 @@ finish:
     }
     if(n->log)fclose(n->log);
     if(!done&&!n->canceled){
-        if(up.clockError){
+        if(up.networkDown&&!n->err)snprintf(up.status,sizeof up.status,"%s offline",n->kind);
+        else if(up.networkDown&&n->err==ENETDOWN)snprintf(up.status,sizeof up.status,"%s %s ENETDOWN",n->kind,n->stage);
+        else if(up.clockError){
             char stamp[20]="";
             struct tm *when=n->validationTime>0?localtime(&n->validationTime):NULL;
             if(when)strftime(stamp,sizeof stamp,"%Y-%m-%d %H:%M",when);
