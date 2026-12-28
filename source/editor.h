@@ -1,5 +1,5 @@
 #pragma once
-#define SAVEEDITHUB_VERSION "0.1.0"
+#define SAVEEDITHUB_VERSION "1.0.0"
 #include <3ds.h>
 #include <citro2d.h>
 #include <stdbool.h>

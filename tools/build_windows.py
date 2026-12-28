@@ -394,7 +394,7 @@ def build(sdk, makerom, banner, only_3dsx=False, silent=False):
             info("[5/5] 3DSX 生成完了")
             return
         info("[5/5] CIAを作成")
-        invoke(makerom, ["-f", "cia", "-o", "SaveEditHub.cia", "-target", "t",
+        invoke(makerom, ["-f", "cia", "-o", "SaveEditHub.cia", "-target", "t", "-ver", "1024",
                          "-rsf", "SaveEditHub.rsf", "-elf", "SaveEditHub.elf", "-icon", "SaveEditHub.smdh",
                          "-banner", "SaveEditHub.bnr"], work, env, "SaveEditHub.cia")
         cia = work / "SaveEditHub.cia"

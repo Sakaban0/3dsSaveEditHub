@@ -1,5 +1,5 @@
 #include <bearssl.h>
-#define NET_DIAG "NET01"
+#define NET_DIAG "NET03"
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -29,29 +29,62 @@ static void netLog(Network *n,const char *fmt,...){
     va_list args;va_start(args,fmt);vfprintf(n->log,fmt,args);va_end(args);
     fputc('\n',n->log);fflush(n->log);
 }
-static int netWait(Network *n,int events){
+static int netWait(Network *n,int events,u64 start){
     struct pollfd p={n->fd,events,0};
-    for(int i=0;i<150;i++){
+    while(svcGetSystemTick()-start<15ULL*SYSCLOCK_ARM11){
         hidScanInput();
         if(hidKeysDown()&KEY_B){n->canceled=true;return -1;}
         int r=poll(&p,1,100);
-        if(r>0)return 0;
+        if(r>0)return p.revents;
         if(r<0&&errno!=EINTR){n->err=errno;return -1;}
         musicUpdate();
     }
     n->err=ETIMEDOUT;return -1;
 }
 static int netIO(Network *n,void *buf,size_t len,bool write){
+    u64 start=svcGetSystemTick();
     for(;;){
         int r=write?send(n->fd,buf,len,0):recv(n->fd,buf,len,0);
         if(r>0)return r;
         if(!r){n->err=ECONNRESET;return -1;}
         if(errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR){n->err=errno;return -1;}
-        if(netWait(n,write?POLLOUT:POLLIN))return -1;
+        if(netWait(n,write?POLLOUT:POLLIN,start)<0)return -1;
     }
 }
 static int netRead(void *n,unsigned char *p,size_t len){return netIO(n,p,len,false);}
 static int netWrite(void *n,const unsigned char *p,size_t len){return netIO(n,(void*)p,len,true);}
+// SOC's SO_ERROR payload may still contain the native -26 even after
+// poll reports writability. libctru converts syscall errors, not this payload.
+static bool connectPending(int value){
+    return value==-26||value==EINPROGRESS||value==EALREADY||value==EWOULDBLOCK;
+}
+static bool finishConnect(Network *n){
+    u64 start=svcGetSystemTick();
+    int last=0;
+    for(;;){
+        n->stage="TCP-poll";
+        int events=netWait(n,POLLOUT,start);
+        if(events<0)return false;
+        n->stage="TCP-state";
+        int err=0;socklen_t len=sizeof err;
+        if(getsockopt(n->fd,SOL_SOCKET,SO_ERROR,&err,&len)<0){n->err=errno;return false;}
+        if(err!=last){
+            netLog(n,"poll=0x%X SO_ERROR=%d",events,err);
+            last=err;
+        }
+        if(err&&!connectPending(err)){n->err=err;return false;}
+        if(!err&&(events&POLLOUT)&&!(events&(POLLERR|POLLHUP|POLLNVAL)))return true;
+        // Confirm a stale in-progress result without issuing another connect.
+        struct sockaddr_in peer={0};
+        len=sizeof peer;
+        if(getpeername(n->fd,(struct sockaddr*)&peer,&len)==0&&peer.sin_port){
+            netLog(n,"TCP peer confirmed");
+            return true;
+        }
+        if(!err&&(events&(POLLERR|POLLHUP|POLLNVAL))){n->err=ECONNABORTED;return false;}
+        svcSleepThread(10000000LL);
+    }
+}
 static bool netConnect(Network *n,unsigned port){
     n->stage="DNS";
     struct hostent *info=gethostbyname(n->host);
@@ -59,34 +92,52 @@ static bool netConnect(Network *n,unsigned port){
     struct sockaddr_in addr={0};
     addr.sin_family=AF_INET;addr.sin_port=htons(port);
     memcpy(&addr.sin_addr,info->h_addr_list[0],4);
-    n->stage="TCP";
+    n->stage="Socket";
     n->fd=socket(AF_INET,SOCK_STREAM,0);
-    if(n->fd<0||fcntl(n->fd,F_SETFL,O_NONBLOCK)<0){n->err=errno;return false;}
+    if(n->fd<0){n->err=errno;return false;}
+    n->stage="Nonblock";
+    if(fcntl(n->fd,F_SETFL,O_NONBLOCK)<0){n->err=errno;return false;}
+    n->stage="Connect";
     if(connect(n->fd,(struct sockaddr*)&addr,sizeof addr)<0){
-        if(errno!=EINPROGRESS&&errno!=EWOULDBLOCK){n->err=errno;return false;}
-        if(netWait(n,POLLOUT))return false;
-        int err=0;socklen_t len=sizeof err;
-        if(getsockopt(n->fd,SOL_SOCKET,SO_ERROR,&err,&len)<0||err){n->err=err?err:errno;return false;}
+        int err=errno;
+        netLog(n,"connect errno=%d",err);
+        if(!connectPending(err)){n->err=err;return false;}
+        if(!finishConnect(n))return false;
     }
+    netLog(n,"TCP connected");
     return true;
 }
-static bool netLine(Network *n){
+// Bound the wire length separately from the fields we need to retain.
+// Large browser-only headers (notably GitHub's CSP) may span many reads.
+static bool netReadLine(Network *n,bool header){
     size_t used=0;
-    while(used+1<sizeof n->line){
+    bool skip=false,cr=false;
+    for(size_t wire=0;wire<65536;wire++){
         if(n->pos==n->end){
             n->pos=0;n->end=br_sslio_read(&n->io,n->buf,sizeof n->buf);
-            if(n->end<=0)return false;
+            if(n->end<=0){n->stage="Read";return false;}
         }
         char c=n->buf[n->pos++];
-        if(!c)return false;
-        if(c=='\n'){
-            if(!used||n->line[used-1]!='\r')return false;
-            n->line[used-1]=0;return true;
+        if(cr){
+            if(c!='\n'){n->stage="LineEnd";return false;}
+            n->line[used]=0;
+            if(skip&&wire>=sizeof n->line)netLog(n,"skipped header value bytes=%lu",(unsigned long)(wire-1-used));
+            return true;
+        }
+        if(c=='\r'){cr=true;continue;}
+        if(!c||c=='\n'){n->stage="LineEnd";return false;}
+        if(skip)continue;
+        if(used+1>=sizeof n->line){n->stage="LineSize";return false;}
+        if(header&&c==':'&&!memchr(n->line,':',used)){
+            n->line[used]=0;
+            skip=strcasecmp(n->line,"Location")&&strcasecmp(n->line,"Content-Length")&&
+                 strcasecmp(n->line,"Transfer-Encoding");
         }
         n->line[used++]=c;
     }
-    return false;
+    n->stage="LineLimit";return false;
 }
+static bool netLine(Network *n){return netReadLine(n,false);}
 static bool netBody(Network *n,u8 *out,u32 capacity,bool chunked,u32 length){
     n->stage="Body";
     u32 last=0;
@@ -162,7 +213,8 @@ static bool netRequest(Network *n,u8 *out,u32 capacity){
     bool chunked=false,hasLength=false;
     u32 length=0;
     for(int i=0;;i++){
-        if(i>=128||!netLine(n))return false;
+        if(i>=128){n->stage="HeaderCount";return false;}
+        if(!netReadLine(n,true))return false;
         if(!*n->line)break;
         char *v=strchr(n->line,':');if(!v)return false;
         *v++=0;while(*v==' '||*v=='\t')v++;
@@ -231,7 +283,8 @@ finish:
     if(n->log)fclose(n->log);
     if(!done&&!n->canceled){
         if(n->err)snprintf(up.status,sizeof up.status,"%s %s %08lX",n->kind,n->stage,(unsigned long)(u32)n->err);
-        else snprintf(up.status,sizeof up.status,"%s %s TLS %d",n->kind,n->stage,tls);
+        else if(tls)snprintf(up.status,sizeof up.status,"%s %s TLS %d",n->kind,n->stage,tls);
+        else snprintf(up.status,sizeof up.status,"%s %s",n->kind,n->stage);
     }
     free(n);return done;
 }

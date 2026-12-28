@@ -28,7 +28,7 @@ SaveEditHub.bnr: assets/banner.png assets/home.wav
 	$(BANNERTOOL) makebanner -i $< -a assets/home.wav -o $@
 
 SaveEditHub.cia: SaveEditHub.elf SaveEditHub.rsf SaveEditHub.smdh SaveEditHub.bnr
-	$(MAKEROM) -f cia -o $@ -target t -rsf SaveEditHub.rsf -elf $< -icon SaveEditHub.smdh -banner SaveEditHub.bnr
+	$(MAKEROM) -f cia -o $@ -target t -ver 1024 -rsf SaveEditHub.rsf -elf $< -icon SaveEditHub.smdh -banner SaveEditHub.bnr
 	test -s $@
 
 SaveEditHub.3dsx: SaveEditHub.elf SaveEditHub.smdh
