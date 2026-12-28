@@ -5,6 +5,7 @@ from unittest.mock import patch
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1] / "tools"))
 import build_windows as win
+import build_tls
 
 
 class Wrapper(unittest.TestCase):
@@ -112,7 +113,7 @@ class Wrapper(unittest.TestCase):
                                 content[start:start+8]=b"csnd:SND"
                     (cwd/name).write_bytes(content)
                     return subprocess.CompletedProcess(args,0,b"")
-                with patch.object(win.subprocess,"run",side_effect=run), patch.object(win,"verify_home"):
+                with patch.object(win.subprocess,"run",side_effect=run), patch.object(win,"verify_home"), patch.object(build_tls,"build",return_value=win.ROOT/"vendor"), patch.object(build_tls,"anchors"):
                     params=(Path(d),Path("makerom.exe"),Path("bannertool.exe"))
                     if mode!="ok":
                         with self.assertRaises((RuntimeError,ValueError)):

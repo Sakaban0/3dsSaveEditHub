@@ -3,8 +3,8 @@ CC := $(DEVKITPRO)/devkitARM/bin/arm-none-eabi-gcc
 TOOLS := $(DEVKITPRO)/tools/bin
 CTRU := $(DEVKITPRO)/libctru
 ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
-CFLAGS := $(ARCH) -std=gnu11 -O2 -Wall -Wextra -D__3DS__ -DARM11 -I$(CTRU)/include -ffunction-sections -fdata-sections
-LIBS := -L$(CTRU)/lib -lcitro2d -lcitro3d -lctru -lm
+CFLAGS := -Ibuild-tools/tls  $(ARCH) -std=gnu11 -O2 -Wall -Wextra -D__3DS__ -DARM11 -I$(CTRU)/include -ffunction-sections -fdata-sections
+LIBS := build-tools/tls/libbearssl.a  -L$(CTRU)/lib -lcitro2d -lcitro3d -lctru -lm
 MAKEROM ?= makerom
 BANNERTOOL ?= bannertool
 SRC := $(wildcard source/*.c source/quirc/*.c)
@@ -14,7 +14,10 @@ DEPS := $(wildcard source/*.h source/quirc/*.h source/*.inc source/font.bin sour
 all: SaveEditHub.cia SaveEditHub.3dsx
 cia: SaveEditHub.cia
 
-SaveEditHub.elf: $(SRC) $(DEPS) source/score.S assets/menu.wav
+build-tools/tls/trust.inc: tools/build_tls.py vendor/bearssl-0.6.tar.gz vendor/cacert.pem
+	python3 tools/build_tls.py $(CC)
+
+SaveEditHub.elf: build-tools/tls/trust.inc $(SRC) $(DEPS) source/score.S assets/menu.wav
 	@test -n "$(DEVKITPRO)" || { echo "devkitPro 3ds-dev required"; exit 1; }
 	$(CC) $(CFLAGS) -specs=3dsx.specs -Wl,--gc-sections $(SRC) source/score.S -o $@ $(LIBS)
 

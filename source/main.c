@@ -36,7 +36,7 @@ static void menu(int index){
     screen(top);
     line(16,10,146,.70f,white,tr("title"));
     snprintf(buf,sizeof buf,"%02d  /  %02d",available?index+1:0,available);
-    line(168,15,137,1,muted,"v" SAVEEDITHUB_VERSION "  " CAM_DIAG);
+    line(168,15,137,1,muted,"v" SAVEEDITHUB_VERSION "  " NET_DIAG);
     line(311,15,81,.47f,accent,buf);
     C2D_DrawRectSolid(16,43,0,368,1,focus);
     for(int i=index/ROWS*ROWS;i<available && i<index/ROWS*ROWS+ROWS;i++){

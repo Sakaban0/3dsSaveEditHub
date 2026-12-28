@@ -347,6 +347,12 @@ def build(sdk, makerom, banner, only_3dsx=False, silent=False):
     env = os.environ.copy()
     gcc = sdk / "devkitARM/bin/arm-none-eabi-gcc.exe"
     ctr = sdk / "libctru"
+    if __package__:
+        from . import build_tls
+    else:
+        import build_tls
+    tls=build_tls.build(gcc)
+    build_tls.anchors(tls)
     env.update(DEVKITPRO=sdk.as_posix(), DEVKITARM=gcc.parents[1].as_posix(),
                PATH=str(gcc.parent) + os.pathsep + str(sdk / "tools/bin") + os.pathsep + env["PATH"])
     with tempfile.TemporaryDirectory(prefix="SaveEditHub-",dir=ROOT) as folder:
@@ -359,6 +365,7 @@ def build(sdk, makerom, banner, only_3dsx=False, silent=False):
                 shutil.copyfile(src,work / "source" / src.name)
         shutil.copytree(ROOT / "source/quirc",work / "source/quirc")
         shutil.copytree(ROOT / "source/lang",work / "source/lang")
+        shutil.copytree(tls,work/"tls")
         (work / "sdk").mkdir()
         shutil.copyfile(ROOT/"sdk/api.h",work/"sdk/api.h")
         (work / "assets").mkdir()
@@ -373,7 +380,7 @@ def build(sdk, makerom, banner, only_3dsx=False, silent=False):
                      "-I" + (ctr / "include").as_posix(), "-ffunction-sections", "-fdata-sections",
                      "-specs=3dsx.specs", "-Wl,--gc-sections", *sources, "source/score.S",
                      "-o", "SaveEditHub.elf", "-L" + (ctr / "lib").as_posix(),
-                     "-lcitro2d", "-lcitro3d", "-lctru", "-lm"], work, env, "SaveEditHub.elf")
+                     "-Itls", "tls/libbearssl.a", "-lcitro2d", "-lcitro3d", "-lctru", "-lm"], work, env, "SaveEditHub.elf")
         info("[4/5] HOMEメニュー用のアイコンと選択音を作成")
         display = "SaveEditHub SILENT" if silent else "SaveEditHub"
         invoke(banner, ["makesmdh", "-s", display, "-l", display, "-p", " ",

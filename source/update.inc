@@ -1,4 +1,3 @@
-#include <3ds/services/httpc.h>
 #include <ctype.h>
 #define UP_LIMIT (16u*1024*1024)
 static struct {
@@ -13,55 +12,7 @@ static bool httpsUrl(const char *p){
     for(;*p;p++)if((unsigned char)*p<=32||(unsigned char)*p>=127||*p=='\\'||*p=='"')return false;
     return true;
 }
-static bool fetchUpdate(const char *url,u8 *buf,u32 cap,u32 *length){
-    static char dest[2048];
-    up.status[0]=0;
-    strcpy(dest,url);
-    progressFrame(tr("check"),tr("connecting"),0,1,false);
-    Result r=httpcInit(0);
-    if(r){snprintf(up.status,sizeof up.status,"HTTP 0x%08lX",(unsigned long)r);return false;}
-    bool done=false;
-    for(int hop=0;hop<6&&httpsUrl(dest);hop++){
-        httpcContext ctx;
-        r=httpcOpenContext(&ctx,HTTPC_METHOD_GET,dest,1);
-        if(r)break;
-        u32 code=0;
-        r=httpcAddRequestHeaderField(&ctx,"User-Agent","SaveEditHub/" SAVEEDITHUB_VERSION);
-        if(!r)r=httpcBeginRequest(&ctx);
-        if(!r)r=httpcGetResponseStatusCodeTimeout(&ctx,&code,15000000000ULL);
-        if(!r&&(code==301||code==302||code==303||code==307||code==308)){
-            dest[0]=0;
-            r=httpcGetResponseHeader(&ctx,"Location",dest,sizeof dest);
-            dest[sizeof dest-1]=0;
-            httpcCloseContext(&ctx);
-            if(r)break;
-            continue;
-        }
-        if(!r&&code==200){
-            u32 pos=0;
-            while(pos<cap){
-                u32 chunk=cap-pos>65536?65536:cap-pos;
-                r=httpcReceiveDataTimeout(&ctx,buf+pos,chunk,20000000000ULL);
-                if(r&&(u32)r!=HTTPC_RESULTCODE_DOWNLOADPENDING)break;
-                u32 now=0,total=0;
-                Result query=httpcGetDownloadSizeState(&ctx,&now,&total);
-                if(query||now<=pos||now>pos+chunk){r=query;break;}
-                pos=now;
-                if(!r){*length=pos;done=true;break;}
-                if(cap>4096){
-                    musicUpdate();
-                    progressFrame(tr(up.fresh?"install_new":"apply"),tr("receiving"),pos/1024,(cap+1023)/1024,false);
-                    hidScanInput();
-                    if(hidKeysDown()&KEY_B){r=0;break;}
-                }
-            }
-        }else if(!r)snprintf(up.status,sizeof up.status,"HTTP %lu",(unsigned long)code);
-        httpcCloseContext(&ctx);break;
-    }
-    if(!done&&r)snprintf(up.status,sizeof up.status,"HTTP 0x%08lX",(unsigned long)r);
-    httpcExit();
-    return done;
-}
+#include "https.inc"
 static int verNumber(const char *s,u32 *v){
     for(int i=0;i<3;i++){
         v[i]=0;int n=0;
@@ -229,7 +180,19 @@ static const char *installUpdate(const Entry *e){
     u8 *data=malloc(up.size+1);if(!data)return "memory";
     u32 n=0;
     bool ok=fetchUpdate(up.url,data,up.size+1,&n);
-    if(!ok||n!=up.size||crcBytes(data,n)!=up.crc){free(data);return ok?"bad_info":"network";}
+    if(!ok){free(data);return "network";}
+    u32 crc=crcBytes(data,n);
+    FILE *audit=openNetLog();
+    if(audit){
+        char when[32];camStamp(when,"%Y-%m-%d %H:%M:%S");
+        fprintf(audit,"[%s] ZIP bytes=%lu expected=%lu CRC32=%08lX expected=%08lX\n",
+                when,(unsigned long)n,(unsigned long)up.size,(unsigned long)crc,(unsigned long)up.crc);
+        fclose(audit);
+    }
+    if(n!=up.size||crc!=up.crc){
+        snprintf(up.status,sizeof up.status,"CRC %08lX / %08lX",(unsigned long)crc,(unsigned long)up.crc);
+        free(data);return "bad_info";
+    }
     char stage[512],old[512];
     snprintf(stage,sizeof stage,MODULE_DIR "/.new-%s",up.id);
     snprintf(old,sizeof old,MODULE_DIR "/.old-%s",up.id);

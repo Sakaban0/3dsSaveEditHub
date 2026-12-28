@@ -25,6 +25,8 @@ typedef uint8_t u8;
 enum {ABI=3, ARENA=8*1024*1024,CODE_START=4096};
 static bool safeName(const char *s);
 static bool deleteTree(char *dir,size_t cap,int level,bool commit){return true;}
+#define openNetLog() NULL
+#define camStamp(a,b) ((void)0)
 #define progressFrame(...) ((void)0)
 #define MOCK __attribute__((noinline,noipa))
 MOCK u32 crcBytes(const u8 *p,u32 n){return 0;}
@@ -69,7 +71,7 @@ def build(tmp):
     discovery=Path('source/discovery.inc').read_text().split('static void loadEditors')[0]
     safe=Path('source/module_actions.inc').read_text().split('// Only descend')[0]
     update=Path('source/update.inc').read_text().split('static void drawOffer')[0]
-    update=update[update.index('#define UP_LIMIT'):update.index('static bool fetchUpdate')]+update[update.index('static int verNumber'):]
+    update=update[update.index('#define UP_LIMIT'):update.index('#include "https.inc"')]+update[update.index('static int verNumber'):]
     src=tmp/'test.c'
     src.write_text(setup+discovery+safe+update+entry)
     base=str(Path(os.environ['DEVKITPRO'])/'devkitARM/bin/arm-none-eabi-')
