@@ -155,7 +155,7 @@ static u32 zip16(const u8 *p){return p[0]|p[1]<<8;}
 static u32 zip32(const u8 *p){return zip16(p)|(zip16(p+2)<<16);}
 static bool stageZip(const Entry *e,const char *dir,const u8 *p,u32 left){
     char prefix[128],path[704],mainName[80];
-    snprintf(prefix,sizeof prefix,"3ds/SaveEditHub/modules/%s/",up.id);
+    snprintf(prefix,sizeof prefix,"%s/",up.id);
     snprintf(mainName,sizeof mainName,"%s.seh",up.id);
     size_t base=strlen(prefix);
     u32 count=0;bool found=false;
@@ -200,7 +200,16 @@ static bool stageZip(const Entry *e,const char *dir,const u8 *p,u32 left){
     if(!found||left<46||zip32(p)!=0x02014b50||zip32(p+left-22)!=0x06054b50||
         zip16(p+left-12)!=count)return false;
     snprintf(path,sizeof path,"%s/update.url",dir);
-    struct stat st;return !stat(path,&st)&&S_ISREG(st.st_mode);
+    struct stat st;
+    if(!stat(path,&st))return S_ISREG(st.st_mode);
+    if(errno!=ENOENT)return false;
+    // A plain module ZIP has no source file. Remember the confirmed manifest URL.
+    FILE *source=fopen(path,"wb");
+    if(!source)return false;
+    char location[sizeof up.source+1];
+    size_t n=snprintf(location,sizeof location,"%s\n",up.source);
+    bool saved=n<sizeof location&&fwrite(location,1,n,source)==n;
+    return !fclose(source)&&saved;
 }
 static const char *installUpdate(const Entry *e){
     struct stat current;

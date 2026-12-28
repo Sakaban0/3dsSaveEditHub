@@ -96,7 +96,7 @@ class Wrapper(unittest.TestCase):
                     calls.append(args)
                     name=args[args.index("-o")+1]
                     if name=="SaveEditHub.elf":
-                        self.assertNotIn("source/neppuu/editor.c",args)
+                        self.assertNotIn("source/IEGO2/editor.c",args)
                         self.assertTrue((cwd/"assets/menu.wav").is_file())
                     if name=="SaveEditHub.cia" and mode=="fail":
                         return subprocess.CompletedProcess(args,1,b"expected failure")

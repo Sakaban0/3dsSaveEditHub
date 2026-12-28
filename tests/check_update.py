@@ -55,7 +55,7 @@ const char *run(int mode){
         available=2;
         strcpy(library[0].path,MODULE_DIR "/other/other.seh");
         Entry *e=&library[1];
-        strcpy(e->path,MODULE_DIR "/neppuu/neppuu.seh");
+        strcpy(e->path,MODULE_DIR "/IEGO2/IEGO2.seh");
         if(!header(mockOpen(e->path,"rb"),&e->h))return "header";
         if(mode==2)index=1;
     }
@@ -85,8 +85,8 @@ def run(mode,expected,broken=False,rollback=False):
     u=Uc(UC_ARCH_ARM,UC_MODE_ARM)
     u.mem_map(0x10000,0x2000000)
     u.mem_write(0x10000,binary)
-    root='sdmc:/3ds/SaveEditHub/modules/neppuu'
-    path=root+'/neppuu.seh'
+    root='sdmc:/3ds/SaveEditHub/modules/IEGO2'
+    path=root+'/IEGO2.seh'
     old=original[:476]+b'0.1.0'+original[481:]
     fs={path:original if mode==3 else old} if mode else {}
     if mode==2:fs[root+'/update.url']=b'https://host/module.json\n'
@@ -100,12 +100,14 @@ def run(mode,expected,broken=False,rollback=False):
         elif name=='mockExists':value=int(any(k==string(a) or k.startswith(string(a)+'/') for k in fs))
         elif name=='mockOpen':
             current=string(a)
+            assert current.startswith("sdmc:/3ds/SaveEditHub/modules/") and ".." not in current.split("/")
             value=int(current in fs or string(b)=='wb')
         elif name=='mockWrite':fs[current]=bytes(u.mem_read(a,b*c));value=c
         elif name=='mockRead':u.mem_write(a,fs[current][:b*c]);value=c
         elif name=='mockGets':u.mem_write(a,fs[current]+b'\0');value=a
         elif name=='mockRename':
             src,dst=string(a),string(b)
+            assert all(x.startswith("sdmc:/3ds/SaveEditHub/modules/") for x in (src,dst))
             if rollback and '/.new-' in src:value=1
             else:
                 for k in list(fs):
@@ -135,9 +137,10 @@ def run(mode,expected,broken=False,rollback=False):
     print(mode,result)
 with tempfile.TemporaryDirectory(dir='tests') as folder:
     tmp=Path(folder)
-    release(mod/'dist/SaveEditHub-Neppuu.zip',tmp,'https://host/module.json','https://host/neppuu.zip','test')
-    responses={'https://host/'+k:(tmp/k).read_bytes() for k in ['module.json','neppuu.zip']}
-    with zipfile.ZipFile(tmp/'neppuu.zip') as z:original=z.read('3ds/SaveEditHub/modules/neppuu/neppuu.seh')
+    release(mod/'dist/IEGO2.zip',tmp,'https://host/module.json','https://host/IEGO2.zip','test')
+    responses={'https://host/'+k:(tmp/k).read_bytes() for k in ['module.json','IEGO2.zip']}
+    with zipfile.ZipFile(tmp/'IEGO2.zip') as z:original=z.read('IEGO2/IEGO2.seh')
+    assert responses['https://host/IEGO2.zip']==(mod/'dist/IEGO2.zip').read_bytes()
     binary,symbols=build(tmp)
     run(0,'installed')
     run(1,'updated')
