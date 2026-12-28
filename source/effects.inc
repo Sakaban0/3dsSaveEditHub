@@ -4,13 +4,12 @@
 #include "effects.def"
 #undef EFFECT
 static const struct { const char *path; const uint8_t *bytes; const uint32_t *size; } sources[]={
-#define EFFECT(id, file) [SE_##id]={"sdmc:/3ds/SaveHub/se/" #file ".wav",se_##file,&se_##file##_size},
+#define EFFECT(id, file) [SE_##id]={"sdmc:/3ds/SaveEditHub/se/" #file ".wav",se_##file,&se_##file##_size},
 #include "effects.def"
 #undef EFFECT
 };
-typedef struct {void *pcm; uint32_t samples,rate,channels;} Clip;
+typedef struct {void *pcm; uint32_t samples,rate;} Clip;
 static Clip clips[SE_COUNT];
-static ndspWaveBuf buffers[2];
 static bool audioReady;
 static SoundEffect queued=SE_COUNT;
 enum { EFFECT_CHANNEL=1, CURSOR_CHANNEL=2, EFFECT_LIMIT=256*1024 };
@@ -18,13 +17,10 @@ enum { EFFECT_CHANNEL=1, CURSOR_CHANNEL=2, EFFECT_LIMIT=256*1024 };
 static bool loadClip(Clip *out,const uint8_t *src,size_t size){
     Track t;
     if(size>EFFECT_LIMIT||!parseTrack(src,size,&t))return false;
-    out->pcm=linearAlloc(t.bytes);
+    out->pcm=convert(src,&t);
     if(!out->pcm)return false;
-    memcpy(out->pcm,src+t.offset,t.bytes);
-    DSP_FlushDataCache(out->pcm,t.bytes);
     out->samples=t.bytes/(2*t.channels);
     out->rate=t.rate;
-    out->channels=t.channels;
     return true;
 }
 static void effectsStart(void){
@@ -53,19 +49,7 @@ void soundFlush(void){
     Clip *c=&clips[id];
     if(!c->pcm)return;
     int channel=id==SE_CURSOR?CURSOR_CHANNEL:EFFECT_CHANNEL;
-    ndspWaveBuf *buf=&buffers[channel-EFFECT_CHANNEL];
-    ndspChnWaveBufClear(channel);
-    ndspChnReset(channel);
-    ndspChnSetInterp(channel,NDSP_INTERP_LINEAR);
-    ndspChnSetRate(channel,(float)c->rate);
-    ndspChnSetFormat(channel,c->channels==1?NDSP_FORMAT_MONO_PCM16:NDSP_FORMAT_STEREO_PCM16);
-    float gain=id==SE_CURSOR?0.24f:0.48f;
-    float mix[12]={gain,gain};
-    ndspChnSetMix(channel,mix);
-    memset(buf,0,sizeof *buf);
-    buf->data_vaddr=c->pcm;
-    buf->nsamples=c->samples;
-    ndspChnWaveBufAdd(channel,buf);
+    sendAudio(channel,c->pcm,c->samples*2,c->rate,id==SE_CURSOR?.48f:.9f,false,0);
 }
 static void effectsFree(void){
     for(int i=0;i<SE_COUNT;i++){

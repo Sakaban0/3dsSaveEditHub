@@ -1,5 +1,7 @@
 #pragma once
 void musicStart(void);
+void musicUpdate(void);
+void musicAfterKeyboard(void);
 void musicToggle(void);
 void musicStop(void);
 const char *musicLabel(void);

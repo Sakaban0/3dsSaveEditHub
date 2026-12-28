@@ -1,9 +1,5 @@
 """SaveEditHub: native Windows build, standard library only. Does not install software."""
 import argparse
-if __package__:
-    from . import pack_modules
-else:
-    import pack_modules
 from array import array
 import hashlib
 import io
@@ -93,7 +89,7 @@ def sdk_candidates():
         yield Path(found).resolve().parent
 
 
-def find_sdk():
+def find_sdk(required=None):
     seen = set()
     partial = []
     for path in sdk_candidates():
@@ -104,9 +100,11 @@ def find_sdk():
         if path in seen:
             continue
         seen.add(path)
+        if os.name == "nt" and path.root and not path.drive:
+            continue  # MSYS virtual paths such as /opt/devkitpro
         if not path.is_dir():
             continue
-        missing = [f for f in SDK_FILES if not (path / f).is_file()]
+        missing = [f for f in (required or SDK_FILES) if not (path / f).is_file()]
         if not missing:
             return path.resolve()
         partial.append((path, missing))
@@ -175,12 +173,9 @@ def package_tool(name):
 
 
 def check_inputs():
-    for name in ("SaveEditHub.rsf", "source/main.c", "source/lang.c", "source/lang.h", "source/lang/ja.ini", "source/lang/en.ini", "source/neppuu/labels.inc", "source/neppuu/lang/ja.ini", "source/neppuu/lang/en.ini", "source/neppuu/module.inc", "source/score.S", "source/editors.def",
+    for name in ("SaveEditHub.rsf", "source/main.c", "source/lang.c", "source/lang.h", "source/lang/ja.ini", "source/lang/en.ini",  "sdk/api.h", "source/score.S",
                  "source/music.c", "source/music.h", "source/effects.def", "source/effects.inc",
-                 "source/neppuu/editor.c", "source/neppuu/icons.inc", "source/neppuu/names.h",
-                 "source/neppuu/save.h", "source/neppuu/render.inc", "source/neppuu/actions.inc",
-                 "source/neppuu/catalog.inc", "source/neppuu/model.inc", "source/browser.inc",
-                 "source/jp.inc", "source/banner.bin", "source/font.bin", "source/glyph.bin", "source/OFL.txt"):
+                 "source/vm.inc", "source/library.inc", "source/discovery.inc", "source/services.inc", "source/jp.inc", "source/font.bin", "source/glyph.bin", "source/OFL.txt"):
         if not (ROOT / name).is_file():
             raise ValueError("ファイル不足。ZIP全体を展開してください。 " + name)
     for stem, size in (("icon", (48, 48)), ("banner", (256, 128))):
@@ -243,11 +238,68 @@ def prepare_wave(src, dst, kind):
     info(f"  {src.name}  {size/1024:.1f} → {dst.stat().st_size/1024:.1f} KiB  {target} Hz・モノラル")
 
 
-def stage_audio(dest):
+def stage_home(src, dst, silent=False):
+    # Keep the input untouched. Keep BGM and in-app effects on their existing path.
+    with wave.open(str(src), "rb") as f:
+        audio_rate(f, "home", src.name)
+        rate, channels, frames = f.getframerate(), f.getnchannels(), f.getnframes()
+        count = 8000 if silent else max(1, round(frames * 32000 / rate))
+        if count * 4 > 4194304:
+            raise ValueError("HOME選択音が長すぎます。短い音源を使用してください。")
+        pcm = array("h", f.readframes(frames))
+        if len(pcm) != frames * channels:
+            raise ValueError("HOME選択音が途中で切れています。")
+        if sys.byteorder != "little":
+            pcm.byteswap()
+    out = array("h")
+    if silent:
+        out = array("h", [0]) * (2 * count)
+    else:
+        for i in range(count):
+            j, r = divmod(i * rate, 32000)
+            k = min(j + 1, frames - 1)
+            for c in (0, channels - 1):
+                v = pcm[j * channels + c]
+                out.append(v + round((pcm[k * channels + c] - v) * r / 32000))
+    if sys.byteorder != "little":
+        out.byteswap()
+    with wave.open(str(dst), "wb") as f:
+        f.setparams((2, 2, 32000, 0, "NONE", ""))
+        f.writeframes(out.tobytes())
+    info(f"  HOME  32000 Hz ステレオ {count / 32000:.3f} 秒 " + ("無音テスト" if silent else "通常"))
+
+
+def verify_home(cia, wav):
+    blob = cia.read_bytes()
+    start = blob.find(b"CBMD")
+    if start < 0:
+        raise ValueError("HOMEバナーがありません")
+    def u32(pos):
+        return struct.unpack_from("<I", blob, pos)[0]
+    sound = start + u32(start + 0x84)
+    info_pos = sound + u32(sound + 0x18)
+    samples = sound + u32(sound + 0x24) + 8
+    with wave.open(str(wav), "rb") as f:
+        n = f.getnframes()
+        raw = f.readframes(n)
+    if (blob[sound:sound+4] != b"CWAV" or blob[info_pos:info_pos+4] != b"INFO"
+            or blob[samples-8:samples-4] != b"DATA" or u32(info_pos+8) != 1
+            or u32(info_pos+12) != 32000 or u32(info_pos+20) != n or u32(info_pos+28) != 2):
+        raise ValueError("CIA内のHOME選択音の形式が不正です")
+    for c in range(2):
+        channel = info_pos + 28 + u32(info_pos + 36 + c * 8)
+        offset = samples + u32(channel + 4)
+        if (
+                blob[offset:offset+2*n:2] != raw[2*c::4] or blob[offset+1:offset+2*n:2] != raw[2*c+1::4]):
+            raise ValueError("CIA内のHOME選択音が変換後のWAVと一致しません")
+    info("  CIA内のHOME選択音を左右とも照合しました")
+
+
+def stage_audio(dest, silent=False):
     info("  WAVは作業用コピーのみ変換します。")
     assets = ROOT / "assets"
-    for kind in ("menu", "home"):
-        prepare_wave(assets / (kind + ".wav"), dest / (kind + ".wav"), kind)
+    prepare_wave(assets / "menu.wav", dest / "menu.wav", "menu")
+    stage_home(assets / "home.wav", dest / "home.wav", silent)
     (dest / "se").mkdir()
     for src in sorted((assets / "se").glob("*.wav")):
         dst = dest / "se" / src.name
@@ -291,18 +343,26 @@ def check_launch_logo(cia):
         info(f"  起動ロゴ確認済み  {blocks * 512} バイト")
 
 
-def build(sdk, makerom, banner, only_3dsx=False):
+def build(sdk, makerom, banner, only_3dsx=False, silent=False):
     env = os.environ.copy()
     gcc = sdk / "devkitARM/bin/arm-none-eabi-gcc.exe"
     ctr = sdk / "libctru"
     env.update(DEVKITPRO=sdk.as_posix(), DEVKITARM=gcc.parents[1].as_posix(),
                PATH=str(gcc.parent) + os.pathsep + str(sdk / "tools/bin") + os.pathsep + env["PATH"])
-    with tempfile.TemporaryDirectory(prefix="SaveEditHub-") as folder:
+    with tempfile.TemporaryDirectory(prefix="SaveEditHub-",dir=ROOT) as folder:
         work = Path(folder)
+        env.update(TEMP=folder,TMP=folder,TMPDIR=folder)
         # Relative ASCII paths keep the Japanese project directory away from native tools.
-        shutil.copytree(ROOT / "source", work / "source")
+        (work / "source").mkdir()
+        for src in (ROOT / "source").iterdir():
+            if src.is_file() and (src.suffix in (".c",".S",".inc",".def",".h") or src.name in ("font.bin","glyph.bin","OFL.txt")):
+                shutil.copyfile(src,work / "source" / src.name)
+        shutil.copytree(ROOT / "source/quirc",work / "source/quirc")
+        shutil.copytree(ROOT / "source/lang",work / "source/lang")
+        (work / "sdk").mkdir()
+        shutil.copyfile(ROOT/"sdk/api.h",work/"sdk/api.h")
         (work / "assets").mkdir()
-        stage_audio(work / "assets")
+        stage_audio(work / "assets", silent)
         for name in ("icon.png", "banner.png"):
             shutil.copyfile(ROOT / "assets" / name, work / "assets" / name)
         shutil.copyfile(ROOT / "SaveEditHub.rsf", work / "SaveEditHub.rsf")
@@ -315,34 +375,40 @@ def build(sdk, makerom, banner, only_3dsx=False):
                      "-o", "SaveEditHub.elf", "-L" + (ctr / "lib").as_posix(),
                      "-lcitro2d", "-lcitro3d", "-lctru", "-lm"], work, env, "SaveEditHub.elf")
         info("[4/5] HOMEメニュー用のアイコンと選択音を作成")
-        invoke(banner, ["makesmdh", "-s", "SaveEditHub", "-l", "SaveEditHub", "-p", " ",
+        display = "SaveEditHub SILENT" if silent else "SaveEditHub"
+        invoke(banner, ["makesmdh", "-s", display, "-l", display, "-p", " ",
                         "-i", "assets/icon.png", "-o", "SaveEditHub.smdh"], work, env, "SaveEditHub.smdh")
         invoke(banner, ["makebanner", "-i", "assets/banner.png", "-a", "assets/home.wav",
                         "-o", "SaveEditHub.bnr"], work, env, "SaveEditHub.bnr")
         if only_3dsx:
             converter = sdk / "tools/bin/3dsxtool.exe"
             invoke(converter, ["SaveEditHub.elf", "SaveEditHub.3dsx", "--smdh=SaveEditHub.smdh"], work, env, "SaveEditHub.3dsx")
-            pack_modules.package(OUT)
             shutil.copyfile(work/"SaveEditHub.3dsx", OUT/"SaveEditHub.3dsx")
-            info("[5/5] 3DSX とモジュールの生成完了")
+            info("[5/5] 3DSX 生成完了")
             return
         info("[5/5] CIAを作成")
-        invoke(makerom, ["-f", "cia", "-o", "SaveEditHub.cia", "-target", "t", "-desc", "app:4",
+        invoke(makerom, ["-f", "cia", "-o", "SaveEditHub.cia", "-target", "t",
                          "-rsf", "SaveEditHub.rsf", "-elf", "SaveEditHub.elf", "-icon", "SaveEditHub.smdh",
                          "-banner", "SaveEditHub.bnr"], work, env, "SaveEditHub.cia")
         cia = work / "SaveEditHub.cia"
+        blob=cia.read_bytes()
+        base=blob.index(b"NCCH")+256
+        for offset in (0x250,0x650):
+            if b"csnd:SND" not in blob[base+offset:base+offset+256]:
+                raise ValueError("Missing CSND service")
         check_launch_logo(cia)
-        pack_modules.package(OUT)
+        verify_home(cia, work / "assets/home.wav")
+        output_name = "SaveEditHub-SILENT.cia" if silent else cia.name
         OUT.mkdir(exist_ok=True)
         converter = sdk / "tools/bin/3dsxtool.exe"
-        if converter.is_file():
+        if converter.is_file() and not silent:
             invoke(converter, ["SaveEditHub.elf", "SaveEditHub.3dsx", "--smdh=SaveEditHub.smdh"], work, env, "SaveEditHub.3dsx")
-            shutil.copyfile(work / "SaveEditHub.3dsx", OUT / "SaveEditHub.3dsx")
+            shutil.copyfile(work / "SaveEditHub.3dsx", OUT / ("SaveEditHub.3dsx"))
         with tempfile.TemporaryDirectory(dir=OUT) as stage:
             tmp = Path(stage) / cia.name
             shutil.copyfile(cia, tmp)
-            tmp.replace(OUT / cia.name)
-        info("\n生成完了  " + str(OUT / cia.name))
+            tmp.replace(OUT / output_name)
+        info("\n生成完了  " + str(OUT / output_name))
 
 
 def main():
@@ -350,7 +416,10 @@ def main():
     parser.add_argument("--no-pause", action="store_true")
     parser.add_argument("--check", action="store_true", help="Check local files only")
     parser.add_argument("--3dsx-only", dest="only_3dsx", action="store_true")
+    parser.add_argument("--silent-home", action="store_true")
     args = parser.parse_args()
+    if args.silent_home and args.only_3dsx:
+        parser.error("--silent-home requires CIA")
     info("[1/5] ソースと音源を確認")
     check_inputs()
     info("[2/5] devkitPro と作成ツールを確認")
@@ -361,7 +430,7 @@ def main():
             ready = (BIN / name).is_file() or shutil.which(name)
             info("  " + name + ("  検出済み" if ready else "  ビルド時に取得"))
         return
-    build(sdk, None if args.only_3dsx else package_tool("makerom.exe"), package_tool("bannertool.exe"), args.only_3dsx)
+    build(sdk, None if args.only_3dsx else package_tool("makerom.exe"), package_tool("bannertool.exe"), args.only_3dsx, args.silent_home)
 
 
 if __name__ == "__main__":

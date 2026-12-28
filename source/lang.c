@@ -4,6 +4,49 @@
 #include "lang.h"
 
 static Label strings[]={
+    {"qr_fetch",NULL,""},
+    {"install_new",NULL,""},
+    {"installed",NULL,""},
+    {"https_only",NULL,""},
+    {"conflict",NULL,""},
+    {"qr_source",NULL,""},
+    {"qr_trust",NULL,""},
+
+    {"qr_success",NULL,""},
+    {"qr_text",NULL,""},
+    {"qr_long",NULL,""},
+    {"qr_local",NULL,""},
+    {"qr_page",NULL,""},
+    {"qr_again",NULL,""},
+
+    {"check",NULL,""},
+    {"apply",NULL,""},
+    {"connecting",NULL,""},
+    {"receiving",NULL,""},
+    {"no_url",NULL,""},
+    {"network",NULL,""},
+    {"bad_info",NULL,""},
+    {"latest",NULL,""},
+    {"update_error",NULL,""},
+    {"rollback_error",NULL,""},
+    {"old_left",NULL,""},
+    {"updated",NULL,""},
+
+    {"camera",NULL,""},
+    {"remove",NULL,""},
+    {"confirm_remove",NULL,""},
+    {"delete",NULL,""},
+    {"cancel",NULL,""},
+    {"remove_warn",NULL,""},
+    {"remove_keep",NULL,""},
+    {"remove_error",NULL,""},
+    {"removed",NULL,""},
+    {"camera_error",NULL,""},
+    {"preview",NULL,""},
+    {"camera_info",NULL,""},
+    {"close",NULL,""},
+
+    {"loading",NULL,""},{"data",NULL,""},{"prepare",NULL,""},{"busy",NULL,""},
     {"title",NULL,""},{"sd",NULL,""},{"folders",NULL,""},{"original",NULL,""},
     {"controls",NULL,""},{"quit",NULL,""},{"empty",NULL,""},{"invalid",NULL,""},
     {"memory",NULL,""},{"install",NULL,""},{"restart",NULL,""},{"bgm_off",NULL,""},
@@ -38,26 +81,7 @@ void languageInit(void){
     if(enSize<sizeof buf){memcpy(buf,enDefault,enSize);apply(strings,NUM_STRINGS,enSize,NULL);}
     if(japanese&&jaSize<sizeof buf){memcpy(buf,jaDefault,jaSize);apply(strings,NUM_STRINGS,jaSize,NULL);}
 }
-void loadGameLabels(const char *module,Label *entries,size_t count,NameLoader loadName){
-    char path[128];
-    for(size_t i=0;i<count;i++)entries[i].local[0]=0;
-    int len=snprintf(path,sizeof path,"sdmc:/3ds/SaveHub/modules/%s/lang/%s.ini",module,japanese?"ja":"en");
-    if(len<0||len>=(int)sizeof path)return;
-    FILE *f=fopen(path,"rb");
-    if(!f)return; // Older modules retain their original Japanese UI.
-    // The module dictionary is much larger than the built-in UI strings.
-    // Consume one line at a time; discard overlong lines including their tails.
-    const int limit=256;
-    while(fgets(buf,limit,f)){
-        if(!strchr(buf,'\n')&&!feof(f)){
-            int ch;
-            do{ch=fgetc(f);}while(ch!=EOF&&ch!='\n');
-            continue;
-        }
-        apply(entries,count,strlen(buf),loadName);
-    }
-    fclose(f);
-}
+bool isJapanese(void){return japanese;}
 const char *tr(const char *key){
     for(size_t i=0;i<NUM_STRINGS;i++)
         if(!strcmp(strings[i].key,key))return strings[i].local[0]?strings[i].local:key;

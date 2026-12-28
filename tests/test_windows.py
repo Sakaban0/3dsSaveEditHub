@@ -11,6 +11,17 @@ class Wrapper(unittest.TestCase):
     def test_assets(self):
         win.check_inputs()
 
+    def test_module_sdk_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = ("devkitARM/bin/arm-none-eabi-gcc.exe",
+                     "devkitARM/bin/arm-none-eabi-objcopy.exe")
+            (root / "devkitARM/bin").mkdir(parents=True)
+            for tool in tools:
+                (root / tool).touch()
+            with patch.object(win, "sdk_candidates", return_value=[root/"missing", root]):
+                self.assertEqual(win.find_sdk(tools), root.resolve())
+
     def test_wav_staging(self):
         src = win.ROOT / "assets/home.wav"
         before = src.read_bytes()
@@ -79,25 +90,29 @@ class Wrapper(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="作業 用 ") as d, patch.object(win,"OUT",Path(d)):
             path = Path(d)/"SaveEditHub.cia"
             path.write_bytes(b"previous")
-            for mode in ["fail","bad-header","no-logo","ok"]:
+            for mode in ["fail","bad-header","no-csnd","no-logo","ok"]:
                 calls=[]
                 def run(args, cwd, **kw):
                     calls.append(args)
                     name=args[args.index("-o")+1]
                     if name=="SaveEditHub.elf":
-                        self.assertIn("source/neppuu/editor.c",args)
+                        self.assertNotIn("source/neppuu/editor.c",args)
                         self.assertTrue((cwd/"assets/menu.wav").is_file())
                     if name=="SaveEditHub.cia" and mode=="fail":
                         return subprocess.CompletedProcess(args,1,b"expected failure")
                     content=b"test"
-                    if name=="SaveEditHub.cia" and mode in ("no-logo","ok"):
+                    if name=="SaveEditHub.cia" and mode in ("no-csnd","no-logo","ok"):
                         content=bytearray(0x2040+7*512)
                         struct.pack_into("<I",content,0,0x2020)
                         content[0x2140:0x2144]=b"NCCH"
-                        struct.pack_into("<III",content,0x2040+0x198,5,int(mode=="ok"),6)
+                        struct.pack_into("<III",content,0x2040+0x198,5,int(mode!="no-logo"),6)
+                        if mode!="no-csnd":
+                            for offset in (0x250,0x650):
+                                start=0x2240+offset
+                                content[start:start+8]=b"csnd:SND"
                     (cwd/name).write_bytes(content)
                     return subprocess.CompletedProcess(args,0,b"")
-                with patch.object(win.subprocess,"run",side_effect=run):
+                with patch.object(win.subprocess,"run",side_effect=run), patch.object(win,"verify_home"):
                     params=(Path(d),Path("makerom.exe"),Path("bannertool.exe"))
                     if mode!="ok":
                         with self.assertRaises((RuntimeError,ValueError)):
