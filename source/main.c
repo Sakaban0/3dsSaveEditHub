@@ -61,6 +61,7 @@ static void menu(int index){
     if(confirming){drawConfirmation(index);return;}
     if(available)hubButton(10,12,146,"Y",tr("remove"),C2D_Color32(113,50,60,255));
     hubButton(164,12,146,"X",tr("camera"),focus);
+    bool clockWarning=menuNotice&&!strcmp(menuNotice,"clock_check");
     if(menuNotice)line(12,63,296,1,(!strcmp(menuNotice,"updated")||!strcmp(menuNotice,"installed"))?C2D_Color32(161,231,100,255):accent,tr(menuNotice));
     else if(loadError)line(12,63,296,1,accent,tr(failure));
     else if(available){
@@ -69,13 +70,15 @@ static void menu(int index){
     }
     if(available){
         line(12,91,296,1,muted,up.status[0]?up.status:tr("folders"));
-        line(12,114,296,1,muted,tr("original"));
+        if(!clockWarning||up.certDate)line(12,114,296,1,muted,tr(clockWarning?"cert_date":"original"));
         hubButton(10,145,146,"A",tr("controls"),focus);
         hubButton(164,145,146,"R",tr("check"),focus);
     }else{
         line(12,94,296,1,white,up.status[0]?up.status:tr("install"));
-        line(12,119,296,1,accent,"/3ds/SaveEditHub/modules/");
-        line(12,151,296,1,muted,tr("restart"));
+        if(clockWarning){
+            if(up.certDate)line(12,119,296,1,muted,tr("cert_date"));
+        }else line(12,119,296,1,accent,"/3ds/SaveEditHub/modules/");
+        if(!clockWarning)line(12,151,296,1,muted,tr("restart"));
     }
     line(12,192,296,1,white,tr("quit"));
     line(12,215,296,1,accent,musicLabel());
@@ -136,6 +139,7 @@ int main(void){
         // Draw the library before accessing optional SD audio. Hold L to skip audio.
         if(!startup)startup=(hidKeysHeld()&KEY_L)?-1:1;
         u32 k=hidKeysDown(),nav=k|hidKeysDownRepeat();
+        moduleHeld=waitRelease?0:hidKeysHeld();
         if(waitRelease){
             // An A press or held touch during a save must not accept the next dialog.
             k=nav=0;

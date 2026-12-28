@@ -1,5 +1,5 @@
 #include <bearssl.h>
-#define NET_DIAG "NET03"
+#define NET_DIAG "NET05"
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -20,6 +20,7 @@ typedef struct {
     const char *stage,*kind;
     bool canceled;
     u32 received;
+    time_t validationTime;
     FILE *log;
 } Network;
 static void netLog(Network *n,const char *fmt,...){
@@ -87,8 +88,24 @@ static bool finishConnect(Network *n){
 }
 static bool netConnect(Network *n,unsigned port){
     n->stage="DNS";
-    struct hostent *info=gethostbyname(n->host);
-    if(!info||info->h_length!=4){n->err=h_errno;return false;}
+    struct hostent *info;
+    for(int attempt=1;;attempt++){
+        info=gethostbyname(n->host);
+        if(info&&info->h_addrtype==AF_INET&&info->h_length==4&&
+           info->h_addr_list&&info->h_addr_list[0]){
+            n->err=0;
+            break;
+        }
+        n->err=info?NO_DATA:h_errno;
+        netLog(n,"DNS host=%s attempt=%d error=%d",n->host,attempt,n->err);
+        if(attempt>=3)return false;
+        for(int i=0;i<attempt*20;i++){
+            hidScanInput();
+            if(hidKeysDown()&KEY_B){n->canceled=true;return false;}
+            musicUpdate();
+            svcSleepThread(50000000LL);
+        }
+    }
     struct sockaddr_in addr={0};
     addr.sin_family=AF_INET;addr.sin_port=htons(port);
     memcpy(&addr.sin_addr,info->h_addr_list[0],4);
@@ -194,7 +211,9 @@ static bool netRequest(Network *n,u8 *out,u32 capacity){
     br_ssl_engine_set_versions(engine,BR_TLS12,BR_TLS12);
     br_ssl_engine_inject_entropy(engine,seed,sizeof seed);
     time_t now=time(NULL);
-    if(now<=0)return false;
+    n->validationTime=now;
+    if(now<=0){n->stage="CLOCK";up.clockError=true;return false;}
+    netLog(n,"X509 host=%s unix=%llu",n->host,(unsigned long long)now);
     br_x509_minimal_set_time(&n->cert,719528+now/86400,now%86400);
     br_ssl_engine_set_buffer(engine,n->tls,sizeof n->tls,1);
     if(!br_ssl_client_reset(&n->client,n->host,0))return false;
@@ -248,7 +267,7 @@ static FILE *openNetLog(void){
     return fopen(path,"a");
 }
 static bool fetchUpdate(const char *url,u8 *buf,u32 cap,u32 *length){
-    up.status[0]=0;
+    up.status[0]=0;up.clockError=up.certDate=false;
     progressFrame(tr("check"),tr("connecting"),0,1,false);
     Network *n=calloc(1,sizeof *n);
     if(!n){strcpy(up.status,"RAM");return false;}
@@ -280,9 +299,23 @@ finish:
     int tls=br_ssl_engine_last_error(&n->client.eng);
     netLog(n,"stage=%s result=%s err=0x%08lX tls=%d bytes=%lu",n->stage,
            done?"OK":n->canceled?"cancel":"failure",(unsigned long)(u32)n->err,tls,(unsigned long)n->received);
+    if(!done&&!n->canceled&&(tls==BR_ERR_X509_EXPIRED||tls==BR_ERR_X509_TIME_UNKNOWN)){
+        up.clockError=true;
+        up.certDate=tls==BR_ERR_X509_EXPIRED;
+        netLog(n,"X509 host=%s reason=%s",n->host,
+            tls==BR_ERR_X509_EXPIRED?"outside certificate validity":"time unknown");
+    }
     if(n->log)fclose(n->log);
     if(!done&&!n->canceled){
-        if(n->err)snprintf(up.status,sizeof up.status,"%s %s %08lX",n->kind,n->stage,(unsigned long)(u32)n->err);
+        if(up.clockError){
+            char stamp[20]="";
+            struct tm *when=n->validationTime>0?localtime(&n->validationTime):NULL;
+            if(when)strftime(stamp,sizeof stamp,"%Y-%m-%d %H:%M",when);
+            if(tls)snprintf(up.status,sizeof up.status,"%s TLS %d %s",n->kind,tls,stamp);
+            else snprintf(up.status,sizeof up.status,"%s CLOCK",n->kind);
+        }
+        else if(n->err)snprintf(up.status,sizeof up.status,"%s %s %08lX",n->kind,n->stage,(unsigned long)(u32)n->err);
+        else if(tls&&!strcmp(n->stage,"TLS"))snprintf(up.status,sizeof up.status,"%s TLS %d",n->kind,tls);
         else if(tls)snprintf(up.status,sizeof up.status,"%s %s TLS %d",n->kind,n->stage,tls);
         else snprintf(up.status,sizeof up.status,"%s %s",n->kind,n->stage);
     }

@@ -25,6 +25,7 @@ static Label strings[]={
     {"receiving",NULL,""},
     {"no_url",NULL,""},
     {"network",NULL,""},
+    {"clock_check",NULL,""},{"cert_date",NULL,""},
     {"bad_info",NULL,""},
     {"latest",NULL,""},
     {"update_error",NULL,""},

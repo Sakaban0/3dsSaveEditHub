@@ -4,7 +4,7 @@ static struct {
     char id[64],source[1024],url[1024],version[16],date[16],notes[184];
     char folder[192],status[32];
     u32 size,crc;
-    bool offer,fresh;
+    bool offer,fresh,clockError,certDate;
 } up;
 static bool httpsUrl(const char *p){
     if(strncmp(p,"https://",8)||!p[8]||strchr("/?#:",p[8])||
@@ -80,7 +80,7 @@ static const char *checkUpdate(int *index,const char *source){
         if(!ok||!httpsUrl(up.source))return "no_url";
     }
     static u8 json[4097];u32 n=0,a[3],b[3];
-    if(!fetchUpdate(up.source,json,4096,&n))return "network";
+    if(!fetchUpdate(up.source,json,4096,&n))return up.clockError?"clock_check":"network";
     json[n]=0;
     if(memchr(json,0,n)||!parseRelease((char*)json)||!verNumber(up.version,b))return "bad_info";
     snprintf(up.folder,sizeof up.folder,MODULE_DIR "/%s",up.id);
@@ -180,7 +180,7 @@ static const char *installUpdate(const Entry *e){
     u8 *data=malloc(up.size+1);if(!data)return "memory";
     u32 n=0;
     bool ok=fetchUpdate(up.url,data,up.size+1,&n);
-    if(!ok){free(data);return "network";}
+    if(!ok){free(data);return up.clockError?"clock_check":"network";}
     u32 crc=crcBytes(data,n);
     FILE *audit=openNetLog();
     if(audit){

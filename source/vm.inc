@@ -2,6 +2,7 @@
 // Guest addresses are offsets, never native pointers. No executable memory.
 static u8 *ram;
 static u32 imageEnd;
+static u32 moduleHeld;
 static bool fault;
 static u32 service(u32 op,u32 a,u32 b,u32 c);
 static inline u32 getMem(u32 p,u32 n){
@@ -19,6 +20,7 @@ static inline void putMem(u32 p,u32 n,u32 v){
 }
 static u32 execute(u32 eventId,u32 down,u32 nav){
     u32 r[16]={eventId,down,nav};
+    if(eventId==2)r[3]=moduleHeld;
     u32 pc=CODE_START,carry=0;
     bool neg=false,zero=false,overflow=false;
     r[13]=ARENA;r[14]=1;
